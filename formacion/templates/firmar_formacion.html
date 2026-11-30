@@ -67,7 +67,7 @@
                 <p class="message"><strong><h2>FIRMA DEL ALUMNO<h2></strong></p>
                 <label for="operario"><p><strong>Operario:</strong> {{ operario }}</label></p>
                 <label for="dni"><strong>DNI:</strong></label>
-                <input type="text" id="dni" name="dni" pattern="\d{8}[A-Za-z]" title="Debe contener 8 dígitos y una letra" required><br>
+                <input type="text" id="dni" name="dni" required><br>
             {% elif tipo_firma == "firma_formador" %}
                 <p class="message"><strong><h2>FIRMA DEL FORMADOR<h2></strong></p>
                     <input type="text" id="dni" name="dni" value="00000000A" style="display: none;">
