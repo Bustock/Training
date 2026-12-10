@@ -791,71 +791,163 @@ def guardar_opi(request):
         return redirect(formacion_opis)
 
     tipo_principal = (request.POST.get('tipo') or '').strip().upper() or 'OPI'
-    id_principal = (request.POST.get('ID') or '').strip().upper()
-    version_principal = (request.POST.get('version') or '').strip().upper()
-    info_principal = (request.POST.get('INFO') or '').strip().upper()
-
-    if not id_principal or not version_principal:
-        messages.error(request, 'Debes completar al menos Tipo, ID y Versión en el formulario principal.')
-        return redirect('nueva_opi')
-
-    opi_principal = _build_opi_nombre(tipo_principal, id_principal, version_principal)
-
-    payload_principal = {
-        'OPI': opi_principal,
-        'INFO': info_principal,
-        'SECCION1': request.POST.get('SECCION1', ''),
-        'SECCION2': request.POST.get('SECCION2', ''),
-        'SECCION3': request.POST.get('SECCION3', ''),
-        'SECCION4': request.POST.get('SECCION4', ''),
-        'SECCION5': request.POST.get('SECCION5', ''),
-        'SECCION6': request.POST.get('SECCION6', ''),
-        'SECCION7': request.POST.get('SECCION7', ''),
+    es_pdl = tipo_principal == 'PDL'
+    seccion_form = SeccionForm(request.POST)
+    secciones_validas = {
+        valor
+        for valor, _ in seccion_form.fields['SECCION1'].choices
+        if valor
     }
 
     extra_indices = sorted({
         int(match.group(1))
         for key in request.POST.keys()
-        for match in [re.match(r'^extra_(\d+)_tipo$', key)]
+        for match in [re.match(r'^extra_(\d+)_', key)]
         if match
-    })
+    }) if es_pdl else []
 
-    payload_hijas = []
-    for idx in extra_indices:
-        prefijo = f'extra_{idx}_'
-        tipo_hija = (request.POST.get(f'{prefijo}tipo') or '').strip().upper() or 'OPI'
-        id_hija = (request.POST.get(f'{prefijo}ID') or '').strip().upper()
-        version_hija = (request.POST.get(f'{prefijo}version') or '').strip().upper()
+    extras_iniciales = [
+        {
+            'indice': idx,
+            'tipo': request.POST.get(f'extra_{idx}_tipo', ''),
+            'ID': request.POST.get(f'extra_{idx}_ID', ''),
+            'version': request.POST.get(f'extra_{idx}_version', ''),
+            'INFO': request.POST.get(f'extra_{idx}_INFO', ''),
+            **{
+                f'SECCION{numero}': request.POST.get(f'extra_{idx}_SECCION{numero}', '')
+                for numero in range(1, 8)
+            },
+        }
+        for idx in extra_indices
+    ]
 
-        if not id_hija or not version_hija:
-            continue
-
-        payload_hijas.append({
-            'OPI': _build_opi_nombre(tipo_hija, id_hija, version_hija),
-            'INFO': (request.POST.get(f'{prefijo}INFO') or '').strip().upper(),
-            'SECCION1': request.POST.get(f'{prefijo}SECCION1', ''),
-            'SECCION2': request.POST.get(f'{prefijo}SECCION2', ''),
-            'SECCION3': request.POST.get(f'{prefijo}SECCION3', ''),
-            'SECCION4': request.POST.get(f'{prefijo}SECCION4', ''),
-            'SECCION5': request.POST.get(f'{prefijo}SECCION5', ''),
-            'SECCION6': request.POST.get(f'{prefijo}SECCION6', ''),
-            'SECCION7': request.POST.get(f'{prefijo}SECCION7', ''),
+    def volver_con_errores(errores):
+        return render(request, 'nueva_opi.html', {
+            'puesto_form': seccion_form,
+            'tecnicos_info': [],
+            'errores_validacion': errores,
+            'opi_form_data': {
+                'tipo': request.POST.get('tipo', ''),
+                'ID': request.POST.get('ID', ''),
+                'version': request.POST.get('version', ''),
+                'INFO': request.POST.get('INFO', ''),
+            },
+            'extras_iniciales': extras_iniciales,
         })
 
-    nombres_a_crear = [payload_principal['OPI']] + [p['OPI'] for p in payload_hijas]
-    if len(nombres_a_crear) != len(set(nombres_a_crear)):
-        messages.error(request, 'Hay OPIs duplicadas en el alta. Revisa Tipo/ID/Versión.')
-        return redirect('nueva_opi')
+    errores = []
 
-    nombres_existentes = set(nuevas_opis.objects.filter(OPI__in=nombres_a_crear).values_list('OPI', flat=True))
-    nombres_existentes.update(set(opis.objects.filter(OPI__in=nombres_a_crear).values_list('OPI', flat=True)))
+    def validar_registro(
+        etiqueta,
+        tipo,
+        identificador,
+        version,
+        info,
+        secciones,
+        requiere_info=True,
+        requiere_secciones=True,
+    ):
+        tipo_normalizado = (tipo or '').strip().upper() or 'OPI'
+        id_normalizado = (identificador or '').strip().upper()
+        version_normalizada = (version or '').strip().upper()
+        info_normalizada = (info or '').strip().upper()
+        nombre = None
+
+        if len(tipo_normalizado) > 10:
+            errores.append(f'{etiqueta}: el tipo no puede superar los 10 caracteres.')
+        if not id_normalizado:
+            errores.append(f'{etiqueta}: falta el ID.')
+        if not version_normalizada:
+            errores.append(f'{etiqueta}: falta la versión.')
+        if id_normalizado and version_normalizada:
+            nombre = _build_opi_nombre(tipo_normalizado, id_normalizado, version_normalizada)
+            if len(nombre) > 100:
+                errores.append(f'{etiqueta}: el código generado supera los 100 caracteres.')
+
+        if requiere_info and not info_normalizada:
+            errores.append(f'{etiqueta}: la descripción no puede estar vacía.')
+        if len(info_normalizada) > 800:
+            errores.append(f'{etiqueta}: la descripción no puede superar los 800 caracteres.')
+
+        secciones = [(seccion or '').strip() for seccion in secciones]
+        seleccionadas = [seccion for seccion in secciones if seccion]
+        if requiere_secciones and not seleccionadas:
+            errores.append(f'{etiqueta}: selecciona al menos un puesto relacionado.')
+        for seccion in seleccionadas:
+            if seccion not in secciones_validas:
+                errores.append(f'{etiqueta}: el puesto seleccionado «{seccion}» no es válido.')
+        if len(seleccionadas) != len(set(seleccionadas)):
+            errores.append(f'{etiqueta}: no puedes seleccionar el mismo puesto más de una vez.')
+
+        return {
+            'OPI': nombre,
+            'INFO': info_normalizada,
+            **{
+                f'SECCION{numero}': secciones[numero - 1]
+                for numero in range(1, 8)
+            },
+        }
+
+    payload_principal = None
+    if es_pdl:
+        payload_principal = validar_registro(
+            'PDL principal',
+            tipo_principal,
+            request.POST.get('ID'),
+            request.POST.get('version'),
+            '',
+            [''] * 7,
+            requiere_info=False,
+            requiere_secciones=False,
+        )
+        payload_hijas = []
+        if not extras_iniciales:
+            errores.append('El PDL debe incluir al menos una OPI asociada.')
+        for numero, hija in enumerate(extras_iniciales, start=1):
+            payload_hijas.append(validar_registro(
+                f'OPI asociada {numero}',
+                hija['tipo'],
+                hija['ID'],
+                hija['version'],
+                hija['INFO'],
+                [hija[f'SECCION{seccion}'] for seccion in range(1, 8)],
+            ))
+    else:
+        payload_principal = validar_registro(
+            'OPI',
+            tipo_principal,
+            request.POST.get('ID'),
+            request.POST.get('version'),
+            request.POST.get('INFO'),
+            [request.POST.get(f'SECCION{numero}', '') for numero in range(1, 8)],
+        )
+        payload_hijas = []
+
+    nombres_a_crear = [
+        payload['OPI']
+        for payload in [payload_principal] + payload_hijas
+        if payload['OPI']
+    ]
+    if len(nombres_a_crear) != len(set(nombres_a_crear)):
+        errores.append('Hay códigos OPI repetidos dentro del formulario. Revisa Tipo, ID y versión.')
+
+    nombres_existentes = set(
+        nuevas_opis.objects.filter(OPI__in=nombres_a_crear).values_list('OPI', flat=True)
+    )
+    nombres_existentes.update(
+        opis.objects.filter(OPI__in=nombres_a_crear).values_list('OPI', flat=True)
+    )
     if nombres_existentes:
-        messages.error(request, f'Ya existen OPIs con estos nombres: {", ".join(sorted(nombres_existentes))}.')
-        return redirect('nueva_opi')
+        errores.append(
+            f'Ya existen estos códigos en nuevas OPIs o en OPIs aprobadas: {", ".join(sorted(nombres_existentes))}.'
+        )
+
+    if errores:
+        return volver_con_errores(errores)
 
     try:
         with transaction.atomic():
-            if tipo_principal == 'PDL':
+            if es_pdl:
                 padre = nuevas_opis.objects.create(
                     OPI=payload_principal['OPI'],
                     pdl_padre='',
@@ -871,23 +963,30 @@ def guardar_opi(request):
                     creado_por=request.user,
                 )
 
-                for hija in payload_hijas:
-                    nuevas_opis.objects.create(
-                        OPI=hija['OPI'],
-                        pdl_padre=padre.OPI,
-                        es_pdl_padre=False,
-                        INFO=hija['INFO'],
-                        SECCION1=hija['SECCION1'],
-                        SECCION2=hija['SECCION2'],
-                        SECCION3=hija['SECCION3'],
-                        SECCION4=hija['SECCION4'],
-                        SECCION5=hija['SECCION5'],
-                        SECCION6=hija['SECCION6'],
-                        SECCION7=hija['SECCION7'],
-                        creado_por=request.user,
-                    )
+                pdl_padre_existe = (
+                    nuevas_opis.objects.filter(OPI=padre.OPI, es_pdl_padre=True).exists()
+                    or opis.objects.filter(OPI=padre.OPI, es_pdl_padre=True).exists()
+                )
+                if not pdl_padre_existe:
+                    transaction.set_rollback(True)
+                else:
+                    for hija in payload_hijas:
+                        nuevas_opis.objects.create(
+                            OPI=hija['OPI'],
+                            pdl_padre=padre.OPI,
+                            es_pdl_padre=False,
+                            INFO=hija['INFO'],
+                            SECCION1=hija['SECCION1'],
+                            SECCION2=hija['SECCION2'],
+                            SECCION3=hija['SECCION3'],
+                            SECCION4=hija['SECCION4'],
+                            SECCION5=hija['SECCION5'],
+                            SECCION6=hija['SECCION6'],
+                            SECCION7=hija['SECCION7'],
+                            creado_por=request.user,
+                        )
 
-                messages.info(request, f'PDL {padre.OPI} guardado con {len(payload_hijas)} OPI(s) asociada(s). Pendiente de validación de supervisión.')
+                    messages.info(request, f'PDL {padre.OPI} guardado con {len(payload_hijas)} OPI(s) asociada(s). Pendiente de validación de supervisión.')
             else:
                 nuevas_opis.objects.create(
                     OPI=payload_principal['OPI'],
@@ -905,7 +1004,26 @@ def guardar_opi(request):
                 )
                 messages.info(request, 'OPI guardada correctamente, Esperando la validación del supervisor.')
     except IntegrityError:
-        messages.error(request, 'No se pudo guardar la OPI/PDL por un conflicto de datos. Revisa duplicados e inténtalo de nuevo.')
+        nombres_conflictivos = set(
+            nuevas_opis.objects.filter(OPI__in=nombres_a_crear).values_list('OPI', flat=True)
+        )
+        nombres_conflictivos.update(
+            opis.objects.filter(OPI__in=nombres_a_crear).values_list('OPI', flat=True)
+        )
+        if nombres_conflictivos:
+            errores = [
+                f'Ya existen estos códigos en nuevas OPIs o en OPIs aprobadas: {", ".join(sorted(nombres_conflictivos))}.'
+            ]
+        else:
+            errores = [
+                'No se pudo guardar la OPI/PDL por un conflicto de datos. Revisa los datos e inténtalo de nuevo.'
+            ]
+        return volver_con_errores(errores)
+
+    if es_pdl and not pdl_padre_existe:
+        return volver_con_errores([
+            f'No se puede asociar ninguna OPI: el PDL padre «{payload_principal["OPI"]}» no existe.'
+        ])
 
     return redirect(formacion_opis)
 

@@ -5,11 +5,16 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.contrib.staticfiles import finders
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.templatetags.static import static
+from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from PIL import Image
 
+from .forms import SeccionForm
+from .models import nuevas_opis, opis
 from .views import (
     _extraer_metadatos_examen,
     _incrementar_version_examen,
@@ -17,6 +22,23 @@ from .views import (
     cargar_practica,
     cargar_teoria,
 )
+
+
+class SignaturePadStaticTests(SimpleTestCase):
+    def test_plantillas_cargan_libreria_local(self):
+        archivo = 'vendor/signature_pad/signature_pad.umd.min.js'
+        self.assertIsNotNone(finders.find(archivo))
+        for plantilla in (
+            'firma_formacion_inicial.html',
+            'firmar_formacion.html',
+            'firmar_formador_opi.html',
+            'introducir_firma.html',
+            'generando_pdf.html',
+        ):
+            with self.subTest(plantilla=plantilla):
+                contenido = render_to_string(plantilla)
+                self.assertIn(f'src="{static(archivo)}"', contenido)
+                self.assertNotIn('cdn.jsdelivr.net/npm/signature_pad', contenido)
 
 
 class GuardarExamenTests(TestCase):
@@ -238,7 +260,7 @@ class VersionadoExamenTests(TestCase):
                 )
                 self.assertEqual(respuesta.status_code, 302)
                 guardado = Path(directorio, 'teoria', 'Nuevo.txt').read_text(encoding='utf-8')
-        self.assertTrue(guardado.startswith('VERSION: 1.00\nFECHA_GUARDADO: '))
+                self.assertTrue(guardado.startswith('VERSION: 1.00\nFECHA_GUARDADO: '))
 
     def test_guardar_examen_incrementa_version_solo_si_se_pide(self):
         self._iniciar_sesion_formacion()
@@ -250,7 +272,6 @@ class VersionadoExamenTests(TestCase):
                 encoding='utf-8',
             )
             with patch('formacion.views.PLANTILLAS_ROOT', directorio):
-                # Sin incremento: mantiene versión
                 self.client.post(
                     reverse('edicion_plantillas'),
                     {
@@ -264,7 +285,6 @@ class VersionadoExamenTests(TestCase):
                 guardado = Path(ruta, 'Puesto.txt').read_text(encoding='utf-8')
                 self.assertTrue(guardado.startswith('VERSION: 1.00\n'))
 
-                # Con incremento: sube a 1.05
                 self.client.post(
                     reverse('edicion_plantillas'),
                     {
@@ -277,3 +297,107 @@ class VersionadoExamenTests(TestCase):
                 )
                 guardado = Path(ruta, 'Puesto.txt').read_text(encoding='utf-8')
                 self.assertTrue(guardado.startswith('VERSION: 1.05\n'))
+
+
+class GuardarOpiTests(TestCase):
+    def setUp(self):
+        grupo = Group.objects.create(name='admin')
+        usuario = get_user_model().objects.create_user(
+            username='opi-admin',
+            password='test-password',
+        )
+        usuario.groups.add(grupo)
+        self.client.force_login(usuario)
+        self.seccion = next(
+            valor
+            for valor, _ in SeccionForm().fields['SECCION1'].choices
+            if valor
+        )
+
+    def _datos_opi(self, identificador='OPI-NUEVA'):
+        return {
+            'tipo': 'OPI',
+            'ID': identificador,
+            'version': '1',
+            'INFO': 'Descripcion de prueba',
+            'SECCION1': self.seccion,
+        }
+
+    def _crear_opi_aprobada(self, nombre):
+        nuevas_opis_fields = {
+            f'SECCION{numero}': self.seccion if numero == 1 else ''
+            for numero in range(1, 8)
+        }
+        return opis.objects.create(
+            OPI=nombre,
+            pdl_padre='',
+            es_pdl_padre=False,
+            INFO='Descripcion existente',
+            **nuevas_opis_fields,
+        )
+
+    def test_formulario_incompleto_muestra_todos_los_errores_y_conserva_datos(self):
+        respuesta = self.client.post(reverse('guardar_opi'), {
+            'tipo': 'SOP',
+            'ID': '',
+            'version': '',
+            'INFO': '',
+        })
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, 'falta el ID')
+        self.assertContains(respuesta, 'falta la versión')
+        self.assertContains(respuesta, 'la descripción no puede estar vacía')
+        self.assertContains(respuesta, 'selecciona al menos un puesto relacionado')
+        self.assertContains(respuesta, 'value="SOP"')
+        self.assertEqual(nuevas_opis.objects.count(), 0)
+
+    def test_no_guarda_codigo_que_ya_existe_en_opis_aprobadas(self):
+        nombre_existente = 'OPI-OPI-NUEVA [1]'
+        self._crear_opi_aprobada(nombre_existente)
+
+        respuesta = self.client.post(reverse('guardar_opi'), self._datos_opi())
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, nombre_existente)
+        self.assertEqual(nuevas_opis.objects.count(), 0)
+
+    def test_pdl_incompleto_no_guarda_padre_ni_hija_y_preserva_datos(self):
+        datos = {
+            'tipo': 'PDL',
+            'ID': 'PADRE-INCOMPLETO',
+            'version': '1',
+            'extra_1_tipo': 'OPI',
+            'extra_1_ID': 'HIJA-INCOMPLETA',
+            'extra_1_version': '',
+            'extra_1_INFO': '',
+            'extra_1_SECCION1': '',
+        }
+
+        respuesta = self.client.post(reverse('guardar_opi'), datos)
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, 'OPI asociada 1: falta la versión')
+        self.assertContains(respuesta, 'OPI asociada 1: la descripción no puede estar vacía')
+        self.assertContains(respuesta, 'OPI asociada 1: selecciona al menos un puesto relacionado')
+        self.assertContains(respuesta, 'extras-iniciales-data')
+        self.assertContains(respuesta, 'HIJA-INCOMPLETA')
+        self.assertEqual(nuevas_opis.objects.count(), 0)
+
+    def test_pdl_valido_crea_padre_y_asocia_la_opi_hija(self):
+        respuesta = self.client.post(reverse('guardar_opi'), {
+            'tipo': 'PDL',
+            'ID': 'PADRE-VALIDO',
+            'version': '1',
+            'extra_1_tipo': 'OPI',
+            'extra_1_ID': 'HIJA-VALIDA',
+            'extra_1_version': '2',
+            'extra_1_INFO': 'Descripcion de hija',
+            'extra_1_SECCION1': self.seccion,
+        })
+
+        self.assertEqual(respuesta.status_code, 302)
+        padre = nuevas_opis.objects.get(OPI='PDL-PADRE-VALIDO [1]')
+        hija = nuevas_opis.objects.get(OPI='OPI-HIJA-VALIDA [2]')
+        self.assertTrue(padre.es_pdl_padre)
+        self.assertEqual(hija.pdl_padre, padre.OPI)

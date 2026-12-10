@@ -69,6 +69,10 @@ Training/
 - [formacion/static](../formacion/static): assets propios de la app.
 - [staticfiles](../staticfiles): salida de collectstatic (no editar manualmente).
 
+SignaturePad 4.0.0 y su licencia MIT se incluyen en `formacion/static/vendor/signature_pad`.
+Al desplegar, ejecutar `.\.venv\Scripts\python.exe manage.py collectstatic` para publicar
+el archivo JavaScript junto con los demas recursos estaticos.
+
 ### 2.5 Documentos y activos runtime
 
 - [media/plantillas](../media/plantillas): base de examenes y DOCX.
