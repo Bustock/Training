@@ -304,7 +304,8 @@ puestos_dict = {
     'SORTING': 'SORTING',
     'REFURBISHING': 'REFURBISHING',
     'REPROCESSING_CARGADORES': 'REPROCESSING CARGADORES',
-    'PACKING_RPM_REFURBISHING': 'PACKING RPM/REFURBISHING'
+    'PACKING_RPM_REFURBISHING': 'PACKING RPM/REFURBISHING',
+    'MANTENIMIENTO': 'MANTENIMIENTO'
 }
 
 def registro(request):
@@ -455,7 +456,8 @@ def actualizar_matriz(request):
         'Sorting': 'SORTING',
         'Refurbishing': 'REFURBISHING',
         'Reprocessing cargadores': 'REPROCESSING_CARGADORES',
-        'Packing RPM/Refurbishing': 'PACKING_RPM_REFURBISHING'
+        'Packing RPM/Refurbishing': 'PACKING_RPM_REFURBISHING',
+        'Mantenimiento': 'MANTENIMIENTO'        
     }
 
     # Verificar que el archivo Excel existe

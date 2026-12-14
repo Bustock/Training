@@ -57,6 +57,7 @@ class polivalencia(models.Model):
     REFURBISHING = models.IntegerField(default=0)
     REPROCESSING_CARGADORES = models.IntegerField(default=0)
     PACKING_RPM_REFURBISHING = models.IntegerField(default=0)
+    MANTENIMIENTO = models.IntegerField(default=0)
     
     # Campos de auditoría
     creado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='polivalencia_creadas')
