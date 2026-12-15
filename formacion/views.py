@@ -4,6 +4,7 @@ import pandas as pd
 #from openpyxl.styles import Alignment, Border, Side, PatternFill, Font
 import base64
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -12,7 +13,7 @@ from .models import *
 from .forms import *
 from copy import copy
 from django.utils import timezone
-from django.db import transaction, IntegrityError
+from django.db import transaction, IntegrityError, DatabaseError
 from django.db.models import Q
 from datetime import timedelta
 from django.shortcuts import render, get_object_or_404, redirect
@@ -35,6 +36,9 @@ from io import BytesIO
 from fpdf import FPDF
 from PyPDF2 import PdfMerger
 import shutil
+
+
+logger = logging.getLogger(__name__)
 
 
 # Por defecto se usa el directorio base del proyecto (media/ local).
@@ -312,15 +316,21 @@ def registro(request):
     if request.method == "POST":
         form = RegistroForm(request.POST)
         if form.is_valid():
-            user = form.save()
-            PasswordChangeStatus.objects.update_or_create(
-                user=user,
-                defaults={"last_password_change": timezone.now()},
-            )
-            grupo_tecnicos, creado = Group.objects.get_or_create(name="tecnicos")
-            user.groups.add(grupo_tecnicos)
-            login(request, user, backend='django.contrib.auth.backends.ModelBackend')  # inicia sesión automáticamente después de registrarse
-            return redirect("login")  # cámbialo a la vista principal de tu app
+            try:
+                with transaction.atomic():
+                    user = form.save()
+                    PasswordChangeStatus.objects.update_or_create(
+                        user=user,
+                        defaults={"last_password_change": timezone.now()},
+                    )
+                    grupo_tecnicos, creado = Group.objects.get_or_create(name="tecnicos")
+                    user.groups.add(grupo_tecnicos)
+            except DatabaseError:
+                logger.exception("Error de base de datos al registrar un usuario")
+                form.add_error(None, "No se ha podido completar el registro. Inténtalo de nuevo.")
+            else:
+                login(request, user, backend='django.contrib.auth.backends.ModelBackend')
+                return redirect("login")
     else:
         form = RegistroForm()
     return render(request, "registro.html", {"form": form})

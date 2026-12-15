@@ -252,6 +252,9 @@ En [formaciones/urls.py](formaciones/urls.py):
 
 Impacto de cambio: cualquier cambio en nombres de columnas/campos rompe importacion.
 
+El registro valida los datos con `RegistroForm` y crea el usuario, su estado de contrasena y el grupo `tecnicos` en una transaccion. Ante errores de validacion o base de datos permanece en el formulario; solo inicia sesion tras completar la transaccion.
+Con JavaScript, el formulario se envia sin navegar y mantiene los campos visibles ante errores para evitar que el navegador interprete el fallo como un registro correcto; sin JavaScript conserva el envio convencional.
+
 ### 10.2 OPI
 
 - Alta en `nueva_opi` + `guardar_opi` (tabla `nuevas_opis`).

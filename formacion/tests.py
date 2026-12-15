@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.contrib.staticfiles import finders
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError
 from django.templatetags.static import static
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase
@@ -14,7 +15,7 @@ from django.urls import reverse
 from PIL import Image
 
 from .forms import SeccionForm
-from .models import nuevas_opis, opis
+from .models import PasswordChangeStatus, nuevas_opis, opis
 from .views import (
     _extraer_metadatos_examen,
     _incrementar_version_examen,
@@ -22,6 +23,71 @@ from .views import (
     cargar_practica,
     cargar_teoria,
 )
+
+
+class RegistroTests(TestCase):
+    def setUp(self):
+        self.datos = {
+            'username': 'nuevo.usuario',
+            'password1': 'UnaClaveSegura!482',
+            'password2': 'UnaClaveSegura!482',
+        }
+
+    def test_datos_invalidos_no_crean_cuenta_ni_inician_sesion(self):
+        get_user_model().objects.create_user(username='existente', password='OtraClaveSegura!482')
+        casos = (
+            ({'password2': 'ClaveDistinta!482'}, 'password2'),
+            ({'password1': 'abc', 'password2': 'abc'}, 'password2'),
+            ({'username': 'existente'}, 'username'),
+            ({'username': ''}, 'username'),
+            ({'password1': '12345678', 'password2': '12345678'}, 'password2'),
+        )
+        for cambios, campo in casos:
+            with self.subTest(cambios=cambios):
+                respuesta = self.client.post(reverse('registro'), {**self.datos, **cambios})
+                self.assertEqual(respuesta.status_code, 200)
+                self.assertTemplateUsed(respuesta, 'registro.html')
+                self.assertIn(campo, respuesta.context['form'].errors)
+                self.assertContains(respuesta, 'No se ha completado el registro')
+                self.assertContains(respuesta, respuesta.context['form'].errors[campo][0])
+                self.assertEqual(get_user_model().objects.count(), 1)
+                self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_registro_valido_crea_cuenta_completa_e_inicia_sesion(self):
+        respuesta = self.client.post(reverse('registro'), self.datos)
+
+        self.assertRedirects(respuesta, reverse('login'))
+        usuario = get_user_model().objects.get(username=self.datos['username'])
+        self.assertTrue(usuario.check_password(self.datos['password1']))
+        self.assertTrue(usuario.groups.filter(name='tecnicos').exists())
+        self.assertTrue(PasswordChangeStatus.objects.filter(user=usuario).exists())
+        self.assertEqual(self.client.session['_auth_user_id'], str(usuario.pk))
+
+    def test_error_al_crear_datos_asociados_revierte_registro(self):
+        with self.assertLogs('formacion.views', level='ERROR'):
+            with patch(
+                'formacion.views.PasswordChangeStatus.objects.update_or_create',
+                side_effect=IntegrityError('error de prueba'),
+            ):
+                respuesta = self.client.post(reverse('registro'), self.datos)
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTemplateUsed(respuesta, 'registro.html')
+        self.assertTrue(respuesta.context['form'].non_field_errors())
+        self.assertFalse(get_user_model().objects.filter(username=self.datos['username']).exists())
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_error_inesperado_revierte_registro(self):
+        with patch(
+            'formacion.views.Group.objects.get_or_create',
+            side_effect=RuntimeError('error de prueba'),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.post(reverse('registro'), self.datos)
+
+        self.assertFalse(get_user_model().objects.filter(username=self.datos['username']).exists())
+        self.assertFalse(PasswordChangeStatus.objects.exists())
+        self.assertNotIn('_auth_user_id', self.client.session)
 
 
 class SignaturePadStaticTests(SimpleTestCase):

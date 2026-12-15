@@ -2,9 +2,22 @@
 
 {% block content %}
   <h2>Crear cuenta</h2>
-  <form method="post">
+  <form method="post" id="form-registro" data-login-url="{% url 'login' %}">
     {% csrf_token %}
-    {{ form.as_p }}
+    <div id="errores-registro" class="alert-card error" role="alert" {% if not form.errors %}hidden{% endif %}>
+      {% if form.errors %}
+        <p>No se ha completado el registro. Revisa los errores indicados.</p>
+        <ul>
+          {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+          {% for field in form %}
+            {% for error in field.errors %}<li>{{ field.label }}: {{ error }}</li>{% endfor %}
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </div>
+    {% for field in form %}
+      <p>{{ field.label_tag }} {{ field }}</p>
+    {% endfor %}
     <button style="font-size: 18px; padding: 10px 30px;" type="submit">
       Registrarse <br><i class="fa fa-user-plus" aria-hidden="true"></i>
     </button>
@@ -19,4 +32,45 @@
     {% endfor %}
     </div>
   {% endif %}
+  <script>
+    const formularioRegistro = document.getElementById('form-registro');
+    const erroresRegistro = document.getElementById('errores-registro');
+
+    formularioRegistro.addEventListener('submit', async function (evento) {
+      evento.preventDefault();
+      const boton = formularioRegistro.querySelector('button[type="submit"]');
+      boton.disabled = true;
+
+      try {
+        const respuesta = await fetch(formularioRegistro.action, {
+          method: 'POST',
+          body: new FormData(formularioRegistro),
+          credentials: 'same-origin'
+        });
+        const destino = new URL(formularioRegistro.dataset.loginUrl, window.location.href);
+
+        if (respuesta.ok && respuesta.redirected && respuesta.url === destino.href) {
+          window.location.assign(respuesta.url);
+          return;
+        }
+
+        if (!respuesta.ok || respuesta.redirected) {
+          throw new Error('Respuesta inesperada al registrar la cuenta');
+        }
+        const pagina = new DOMParser().parseFromString(await respuesta.text(), 'text/html');
+        const errores = pagina.getElementById('errores-registro');
+        if (!errores || errores.hidden) {
+          throw new Error('La respuesta no contiene errores de registro');
+        }
+        erroresRegistro.replaceChildren(...errores.childNodes);
+        erroresRegistro.hidden = false;
+      } catch (error) {
+        console.error('Error al registrar la cuenta:', error);
+        erroresRegistro.textContent = 'No se ha podido completar el registro. Inténtalo de nuevo.';
+        erroresRegistro.hidden = false;
+      } finally {
+        boton.disabled = false;
+      }
+    });
+  </script>
 {% endblock %}
